@@ -6,16 +6,6 @@ import pygame
 main = Path(__file__).parent.parent / "ROM"
 
 
-"""
-screen and window setup
-
-"""
-pygame.init()
-window = pygame.display.set_mode((640,320))
-pygame.display.set_caption("CHIP-8 Emulator")
-SCALE = 10
-running = True
-
 mem=[0] * 4096 # total memory bytes
 
 display_x=64 #display width
@@ -166,6 +156,16 @@ def decode(value):
 
 apply_fonts()
 read()
+
+"""
+screen and window setup
+
+"""
+pygame.init()
+window = pygame.display.set_mode((640,320))
+pygame.display.set_caption("CHIP-8 Emulator")
+_SCALE = 10
+running = True
 
 counter = rdADD
 
