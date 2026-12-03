@@ -1,7 +1,20 @@
 from pathlib import Path
 import sys
+import pygame
+
 
 main = Path(__file__).parent.parent / "ROM"
+
+
+"""
+screen and window setup
+
+"""
+pygame.init()
+window = pygame.display.set_mode((640,320))
+pygame.display.set_caption("CHIP-8 Emulator")
+SCALE = 10
+running = True
 
 mem=[0] * 4096 # total memory bytes
 
@@ -13,8 +26,6 @@ S_deLay=0 #sound timer value
 
 counter = 0x200
 i = 0x00 #pointer
-
-vf=0x0  # who tf invited this guy
 
 stack = [0] * 16
 istack = 0 #pointer for the stack
@@ -88,8 +99,13 @@ def six_eyes(value_in_hex):
     return r1,r2,r3,r4,r5,r6
 
 def read():
-    file_path = main / "ibm.ch8"
-    size= file_path.stat().st_size
+    while True:
+        tput = input("ROM name: ")
+        file_path = main / (tput + ".ch8")
+        if file_path.is_file():
+            break
+        print("Error 404 file not found")
+    size = file_path.stat().st_size
     if size > 3584:
         sys.exit("Error 67 ROM too large")
     else:
@@ -97,17 +113,6 @@ def read():
         for idx, val in enumerate(data, start=rdADD):
             mem[idx] = val
         print("reading done")
-
-def read_P(v):
-    reg[0xF] = 0
-    
-    for r in six_eyes(v)[3]:
-        screen[I] += r
-
-    msb = screen[I] >> 8
-    lsb = (msb << 8) #XOR#screen[I]
-
-    print(loc_calc_in_1D()[0] + " | " + loc_calc_in_1D(v)[1])
 
 def fetch(n):
     cnt = mem[n]
@@ -149,6 +154,11 @@ def decode(value):
             case _:
                 print("Error no command found")
 
+# def repeat(value1):
+#     f = fetch(value1)
+#     value1 +=2
+#     decode(f)
+#     return value1
 # lost = [0x00e0, 0x1234, 0x6A2F, 0x7001, 0xA123, 0xD123, 0x8FA9]
 
 # for i in lost:
@@ -158,14 +168,29 @@ apply_fonts()
 read()
 
 counter = rdADD
-while True :
+
+while running :
+    # proccess
+    for events in pygame.event.get():
+        if events.type == pygame.QUIT :
+            running = False
+    
+    
+
+    # update
+
+    # render
+    window.fill((0, 0, 0))
+
+    for y in range(display_y):
+        for x in range(display_x):
+            if screen[y * 64 + x] == 1:
+                pygame.draw.rect(window, (255, 255, 255), (x* 10, y*10, 10, 10))
+
+    # present
+    pygame.display.flip()
     f = fetch(counter)
     counter +=2
     decode(f)
 
-    pass
-
-
-
-
-
+pygame.quit()
