@@ -1,6 +1,7 @@
 from pathlib import Path
 import sys
 import pygame
+import random
 
 
 main = Path(__file__).parent.parent / "ROM"
@@ -42,23 +43,31 @@ fonts = [
     0xF0, 0x80, 0xF0, 0x80, 0x80  # F
 ]
 
-keyboard_codespace = [45,2,3,4,16,17,18,30,31,32,44,46,5,19,33,47] #the codespace for keys which are 123C 456D 789E A0BF -> 1234 QWER ASDF ZXCV 
+# 123C 456D 789E A0BF -> 1234 QWER ASDF ZXCV 
+kbkeys = [
+    pygame.K_x, pygame.K_1, pygame.K_2, pygame.K_3,
+    pygame.K_q, pygame.K_w, pygame.K_e, pygame.K_a,
+    pygame.K_s, pygame.K_d, pygame.K_z, pygame.K_c,
+    pygame.K_4, pygame.K_r, pygame.K_f, pygame.K_v
+] # 0-F | x-v
+kb_stats = [0] * 16
+
 
 def apply_fonts():
     for idx, val in enumerate(fonts, start=fsADD): # font indexer in memory
         mem[idx] = val
 
-def frstn(instr): # first nibble instruction
+def opcode(instr): # Opcode identifier
     instr >>= 12
     instr &= 0xF
     return instr
 
-def scndn(rgs): # second nibble register
+def regX(rgs): # register value location depends on the opcode
     rgs >>= 8
     rgs &= 0xF
     return rgs
 
-def thrdn(rgs): # third nibble register
+def regY(rgs): # register value location depends on the opcode
     rgs >>= 4
     rgs &= 0xF    
     return rgs
@@ -79,9 +88,9 @@ def loc_calc_in_1D(x,y):
     return x + display_x*y
 
 def six_eyes(value_in_hex):
-    r1 = frstn(value_in_hex)
-    r2 = scndn(value_in_hex)
-    r3 = thrdn(value_in_hex)
+    r1 = opcode(value_in_hex)
+    r2 = regX(value_in_hex)
+    r3 = regY(value_in_hex)
     r4 = N(value_in_hex)
     r5 = NN(value_in_hex)
     r6 = NNN(value_in_hex)
@@ -112,10 +121,14 @@ def fetch(n):
 
 def decode(value):
 
-    global screen, counter, i ,reg
+    global screen, counter, i ,reg, istack, stack, kbkeys, deLay, S_deLay, events, fsADD, mem
 
     if value == 0x00e0:
         screen = [0] * 2048
+    elif value == 0x00EE:
+        counter = stack[istack]
+        stack[istack] = 0
+        istack -= 1
     else:
         match six_eyes(value)[0]:
 
@@ -129,30 +142,149 @@ def decode(value):
                 reg[six_eyes(value)[1]] += six_eyes(value)[4]
                 reg[six_eyes(value)[1]] %= 256
             
-            case 0xa: # moves i to the NNN location of ..... i don't know fr 
+            case 0xA: # moves i to the NNN location in memory
                 i = six_eyes(value)[5]
             
-            case 0xd: # specifies location in registers X, Y with the height of N to draw i  
-                reg[0xF]=0  
-                for y in range(six_eyes(value)[3]):
-                    for x in range(8):
-                        current_pixel = screen[loc_calc_in_1D(reg[six_eyes(value)[1]]+x,reg[six_eyes(value)[2]]+y)]   # for the if statement
-                        screen[loc_calc_in_1D(reg[six_eyes(value)[1]]+x,reg[six_eyes(value)[2]]+y)] ^= (mem[i+y] >> 7-x) & 0x1     # XOR with the shifted byte isnide i box on memory with by x which is the turn of columns it reached that moment      
+            case 0xD: # specifies location in registers X, Y with the height of N to draw i  
+                reg[0xF]=0
+                start_x = reg[six_eyes(value)[1]] % display_x # defining the start on the horizontal vector
+                start_y = reg[six_eyes(value)[2]] % display_y # defining the start on the vertical vector
+                OFx = max(0, start_x + 8 - display_x)
+                OFy = max(0, start_y + six_eyes(value)[3] - display_y)
+                for y in range(six_eyes(value)[3] - OFy):
+                    for x in range(8 - OFx):
+                        current_pixel = screen[loc_calc_in_1D((start_x+x),(start_y+y))]   # for the if statement
+                        screen[loc_calc_in_1D((start_x+x),(start_y+y))] ^= (mem[i+y] >> 7-x) & 0x1     # XOR with the shifted byte isnide i location in memory by x which is the turn of columns it reached that moment      
                         if (current_pixel == 1) and (((mem[i+y] >> 7-x) & 0x1) == 1):
                             reg[0xF] = 1 # tells collision flag that it happened (the collision)
 
+
+
+            case 0x2: # handeling the stack 16 bytes only
+                stack[istack] = counter
+                istack += 1
+                counter = six_eyes(value)[5]
+            
+            case 0x3: # skips if the value in vx == NN
+                if reg[six_eyes(value)[1]] == six_eyes(value)[4]:
+                    counter +=2
+           
+            case 0x4: # skips if the value in vx != NN
+                if reg[six_eyes(value)[1]] != six_eyes(value)[4]:
+                    counter +=2
+            
+            case 0x5: # skips if vx == vy
+                if reg[six_eyes(value)[1]] == reg[six_eyes(value)[2]]:
+                    counter +=2
+            
+            case 0x9: # skips if vx != vy
+                if reg[six_eyes(value)[1]] != reg[six_eyes(value)[2]]:
+                    counter +=2
+            
+            case 0x8: # arithmitic and logical operations
+                match six_eyes(value)[3]:
+                    case 0 :
+                        reg[six_eyes(value)[1]] = reg[six_eyes(value)[2]]
+                    
+                    case 1 :
+                        reg[six_eyes(value)[1]] |= reg[six_eyes(value)[2]]
+                    
+                    case 2:
+                        reg[six_eyes(value)[1]] &= reg[six_eyes(value)[2]]
+                    
+                    case 3:
+                        reg[six_eyes(value)[1]] ^= reg[six_eyes(value)[2]]
+                    
+                    case 4:
+                        reg[six_eyes(value)[1]] += reg[six_eyes(value)[2]]
+                        if reg[six_eyes(value)[1]] > 255:
+                            reg[0xF] = 1
+                        else: reg[0xF] = 0
+                        reg[six_eyes(value)[1]] %= 256
+                    
+                    case 5:
+                        if reg[six_eyes(value)[1]] >= reg[six_eyes(value)[2]]:
+                            reg[0xF] = 1
+                        else: reg[0xF] = 0
+
+                        reg[six_eyes(value)[1]] -= reg[six_eyes(value)[2]]
+                        reg[six_eyes(value)[1]] = abs(reg[six_eyes(value)[1]])
+                    
+                    case 7:
+                        if reg[six_eyes(value)[2]] >= reg[six_eyes(value)[1]]:
+                            reg[0xF] = 1
+                        else: reg[0xF] = 0
+                        reg[six_eyes(value)[1]] = reg[six_eyes(value)[2]] - reg[six_eyes(value)[1]]
+                        reg[six_eyes(value)[1]] = abs(reg[six_eyes(value)[1]])
+
+                    case 6:
+                        reg[six_eyes(value)[1]] = reg[six_eyes(value)[2]]
+                        reg[0xF] = reg[six_eyes(value)[1]] & 0x1
+                        reg[six_eyes(value)[1]] >>= 1
+
+                    case 0xE:
+                        reg[six_eyes(value)[1]] = reg[six_eyes(value)[2]]
+                        reg[0xF] = (reg[six_eyes(value)[1]] & 0x80) >> 7
+                        reg[six_eyes(value)[1]] <<= 1
+
+            case 0xB: # jumps with extra steps from V0
+                counter = six_eyes(value)[5] + reg[0x0]
+
+            case 0xC: # randomizer
+                reg[six_eyes(value)[1]] = random.getrandbits(8) & six_eyes(value)[4]
+            
+            case 0xE: # Skip with key condition
+                match six_eyes(value)[4]:
+                    case 0x9E:
+                        if pygame.key.get_pressed()[kbkeys[reg[six_eyes(value)[1]]]]:
+                            counter += 2
+                        else: pass
+                    
+                    case 0xA1:
+                        if not pygame.key.get_pressed()[kbkeys[reg[six_eyes(value)[1]]]]:
+                            counter += 2
+                        else: pass
+
+            case 0xF:
+
+                match six_eyes(value)[4]:
+                    
+                    case 0x07:
+                        reg[six_eyes(value)[1]] = deLay
+                    
+                    case 0x15:
+                        deLay = reg[six_eyes(value)[1]]
+                    
+                    case 0x18:
+                        S_deLay = reg[six_eyes(value)[1]]
+                    
+                    case 0x1E:
+                        i += reg[six_eyes(value)[1]]
+                        if i > 0x0FFF:
+                            reg[0xF] = 1
+                        else: reg[0xF] = 0
+                        i %= 0x1000
+
+                    case 0x0A:
+                        iskey_ped = False
+                        for kstate in kb_stats:
+                            if  kstate == 1:
+                                iskey_ped = True
+                                break
+                        if not iskey_ped:
+                            counter -= 2
+
+                    case 0x29:
+                        i = fsADD + (reg[six_eyes(value)[1]] * 5)
+
+                    case 0x33:
+                        power = 100
+                        for n in range(3):
+                            mem[i + n] = reg[six_eyes(value)[4]] // int(power)
+                            power /= 10
             case _:
-                print("Error no command found")
+                print("Error no command found") 
 
-# def repeat(value1):
-#     f = fetch(value1)
-#     value1 +=2
-#     decode(f)
-#     return value1
-# lost = [0x00e0, 0x1234, 0x6A2F, 0x7001, 0xA123, 0xD123, 0x8FA9]
-
-# for i in lost:
-#    decode(i)
 
 apply_fonts()
 read()
@@ -174,23 +306,34 @@ while running :
     for events in pygame.event.get():
         if events.type == pygame.QUIT :
             running = False
+
+
+        # handels keyboard stats
+        elif events.type == pygame.KEYDOWN:
+            if events.key in kbkeys:
+                kb_stats[kbkeys.index(events.key)] = 1
+
+        elif events.type == pygame.KEYUP:
+            if events.key in kbkeys:
+                kb_stats[kbkeys.index(events.key)] = 0
     
     
 
     # update
+    instruction = fetch(counter)
+    counter +=2
+    decode(instruction)
 
     # render
     window.fill((0, 0, 0))
 
     for y in range(display_y):
         for x in range(display_x):
-            if screen[y * 64 + x] == 1:
-                pygame.draw.rect(window, (255, 255, 255), (x* 10, y*10, 10, 10))
+            if screen[y * display_x + x] == 1:
+                pygame.draw.rect(window, (255, 255, 255), (x*_SCALE, y*_SCALE, _SCALE, _SCALE))
 
     # present
     pygame.display.flip()
-    f = fetch(counter)
-    counter +=2
-    decode(f)
+    
 
 pygame.quit()
